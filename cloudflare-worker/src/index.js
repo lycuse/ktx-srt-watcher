@@ -486,10 +486,7 @@ async function processReminders(env) {
           : "";
         const body = formatReminder(record, r, cancelUrl);
         await sendDiscord(env, body);
-        // Discord cannot override the iOS mute switch, which is how a
-        // payment deadline gets slept through. Pushover can, so the last
-        // stretch goes out as an emergency alert that repeats until it is
-        // acknowledged in the app.
+        // Discord delivery follows the user's device and channel notification settings.
         r.sent = true;
         dirty = true;
       } catch (e) {
