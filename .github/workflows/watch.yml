@@ -64,5 +64,7 @@ jobs:
           KORAIL_PW: ${{ secrets.KORAIL_PW }}
           DISABLE_AUTO_RESERVE: 'true'
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WATCH_CONFIG_JSON: ${{ secrets.WATCH_CONFIG_JSON }}
+          WATCH_STATE_PATH: ${{ runner.workspace }}/.ktx-srt-watcher-state.json
           GITHUB_EVENT_NAME: ${{ github.event_name }}
         run: .venv/bin/python -m worker.main
