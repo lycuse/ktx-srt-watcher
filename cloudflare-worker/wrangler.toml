@@ -17,7 +17,7 @@ compatibility_date = "2026-04-30"
 #                     Not */1: that string is already taken by the reminder
 #                     cron below, and the handler dispatches on it.
 #   "*/1 * * * *"   → processReminders: walks the REMINDERS KV and fires
-#                     any due payment-deadline reminders to Discord
+#                     any due payment-deadline reminders to Telegram
 #   "0 * * * *"     → runnerCheck (hourly): alerts when no watch.yml run
 #                     has succeeded for 30 min — the home self-hosted
 #                     runner is offline — and again when it recovers.
@@ -32,7 +32,7 @@ compatibility_date = "2026-04-30"
 #                     expires (silently breaking the bridge otherwise)
 #   "0 12 * * SUN"    → weeklySummary: Sunday 12:00 UTC = 21:00 KST.
 #                     Fetches Actions runs from past 7 days + state
-#                     watch count and sends a digest so the user
+#                     watch count and Telegrams a digest so the user
 #                     knows the system is healthy and how busy it was.
 # Manual "지금 확인" / workflow_dispatch is unaffected. Repo is public so
 # GHA minutes are free/unlimited; the watcher's own throttle keeps the
@@ -60,9 +60,13 @@ WORKER_URL = "https://ktx-srt-watcher-cron.rms6654.workers.dev"
 EVENT_TYPE = "cron-tick"
 # Secrets (set via:  npx wrangler secret put NAME)
 #   GITHUB_TOKEN        Fine-grained PAT, Contents:rw + Actions:rw on the repo
-#   DISCORD_WEBHOOK_URL Discord incoming webhook for all alerts
+#   TELEGRAM_BOT_TOKEN  Same bot used by the GHA watcher
+#   TELEGRAM_CHAT_ID    User's Telegram chat id
 #   REMINDER_TOKEN      Shared secret for the GHA watcher → CF calls
 #                       (/reminder/schedule, /config GET, /state GET+PUT)
+#   PUSHOVER_TOKEN      Pushover application token (optional). Without it
+#   PUSHOVER_USER       Pushover user key (optional).  reminders are
+#                       Telegram-only, which cannot override iOS silent mode.
 #   APP_TOKEN           Shared secret for the PWA → CF calls
 #                       (/config GET+PUT, /state GET). Separate from
 #                       REMINDER_TOKEN: it lives in the browser, so a leak
