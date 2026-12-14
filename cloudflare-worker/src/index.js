@@ -9,7 +9,7 @@
 //                     */3 keeps a randomised range spread instead of piling it
 //                     onto two values the way */5 did.
 //   "*/1 * * * *"   → processReminders: reads the REMINDERS KV (single key)
-//                     and fires any due payment-deadline reminders to Discord.
+//                     and fires any due payment-deadline reminders to Telegram.
 //                     Uses a single .get() instead of .list() to stay within
 //                     the free tier (1000 list ops/day limit).
 //
@@ -314,7 +314,7 @@ export default {
       return json({ mode, manual_until });
     }
     // Tapped from a reminder once the user has paid. A mutating GET is the
-    // deliberate choice: it has to survive being a plain link in a Discord
+    // deliberate choice: it has to survive being a plain link in a Telegram
     // message and a Pushover notification, where nothing can send a POST.
     // The HMAC token is single-purpose and unguessable, so the exposure is a
     // link that can only silence one reservation's reminders.
@@ -485,8 +485,21 @@ async function processReminders(env) {
           ? `${env.WORKER_URL.replace(/\/$/, "")}/reminder/done?id=${encodeURIComponent(record.id)}&t=${await cancelToken(env, record.id)}`
           : "";
         const body = formatReminder(record, r, cancelUrl);
-        await sendDiscord(env, body);
-        // Discord delivery follows the user's device and channel notification settings.
+        await sendTelegram(env, body);
+        // Telegram cannot override the iOS mute switch, which is how a
+        // payment deadline gets slept through. Pushover can, so the last
+        // stretch goes out as an emergency alert that repeats until it is
+        // acknowledged in the app.
+        // Away: still alert, but at a priority that respects the mute
+        // switch — a lecture is the wrong place to be rung at full volume.
+        const away = (await readMode(env)) === MODE_AWAY;
+        await sendPushover(env, {
+          title: r.kind === "final" ? "⛔ 결제 마감 임박" : "🔔 결제 마감 알림",
+          message: body,
+          priority: r.kind === "final" && !away ? 2 : 1,
+          url: cancelUrl,
+          urlTitle: "결제 완료 — 알림 중지",
+        });
         r.sent = true;
         dirty = true;
       } catch (e) {
@@ -526,35 +539,64 @@ function formatReminder(rec, reminder, cancelUrl) {
   return lines.join("\n");
 }
 
-async function sendDiscord(env, body) {
-  if (!env.DISCORD_WEBHOOK_URL) {
-    throw new Error("missing DISCORD_WEBHOOK_URL secret");
+// Pushover is the channel that can actually wake the user: iOS only lets an
+// app bypass the mute switch and Do Not Disturb with Apple's Critical Alerts
+// entitlement, which Telegram does not have.  Silent no-op when unconfigured,
+// and never throws — Telegram has already delivered by the time we get here,
+// so a Pushover outage must not mark the reminder unsent and re-fire it.
+const PUSHOVER_RETRY_SEC = 60;
+const PUSHOVER_EXPIRE_SEC = 900;
+// Whoever the phone wakes may have no idea what Pushover is — a partner, a
+// parent — and without this the only way to stop the ringing is to find
+// someone who does. The button is English in the app, so quote it verbatim.
+const PUSHOVER_STOP_HINT =
+  "\n\n🔁 이 알림은 확인할 때까지 반복됩니다.\n" +
+  "멈추려면 Pushover 앱을 열고 [Acknowledge] 버튼을 누르세요.";
+
+async function sendPushover(env, { title, message, priority = 1, url, urlTitle }) {
+  if (!env.PUSHOVER_TOKEN || !env.PUSHOVER_USER) return;
+  const form = new URLSearchParams({
+    token: env.PUSHOVER_TOKEN,
+    user: env.PUSHOVER_USER,
+    title,
+    // Only the repeating priority needs the hint.
+    message: priority === 2 ? message + PUSHOVER_STOP_HINT : message,
+    priority: String(priority),
+  });
+  if (url) {
+    form.set("url", url);
+    if (urlTitle) form.set("url_title", urlTitle);
   }
-  const chunks = [];
-  let remaining = String(body);
-  while (remaining.length) {
-    if (remaining.length <= 1900) {
-      chunks.push(remaining);
-      break;
-    }
-    let splitAt = remaining.lastIndexOf("\n", 1900);
-    if (splitAt < 500) splitAt = 1900;
-    chunks.push(remaining.slice(0, splitAt));
-    remaining = remaining.slice(splitAt).replace(/^\n+/, "");
+  if (priority === 2) {
+    form.set("retry", String(PUSHOVER_RETRY_SEC));
+    form.set("expire", String(PUSHOVER_EXPIRE_SEC));
   }
-  if (!chunks.length) chunks.push(" ");
-  for (const content of chunks) {
-    const res = await fetch(env.DISCORD_WEBHOOK_URL, {
+  try {
+    const res = await fetch("https://api.pushover.net/1/messages.json", {
       method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-      body: JSON.stringify({
-        content,
-        allowed_mentions: { parse: [] },
-      }),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form,
     });
-    if (!res.ok) {
-      throw new Error(`discord ${res.status}: ${await res.text()}`);
-    }
+    if (!res.ok) console.error(`pushover ${res.status}: ${await res.text()}`);
+  } catch (e) {
+    console.error(`pushover failed: ${e.message}`);
+  }
+}
+
+async function sendTelegram(env, body) {
+  const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({
+      chat_id: env.TELEGRAM_CHAT_ID,
+      text: body,
+      disable_web_page_preview: true,
+    }),
+  });
+  if (!res.ok) {
+    const t = await res.text();
+    throw new Error(`telegram ${res.status}: ${t}`);
   }
 }
 
@@ -582,7 +624,7 @@ async function heartbeatCheck(env) {
   if (elapsedHours < HEARTBEAT_STALE_HOURS) return;
 
   const watchCount = Object.keys(stateJson.watches || {}).length;
-  await sendDiscord(
+  await sendTelegram(
     env,
     `⏰ 워커가 ${Math.floor(elapsedHours)}시간 동안 폴링되지 않았습니다.\n\n` +
       `마지막 실행: ${lastRun}\n` +
@@ -649,7 +691,7 @@ async function runnerCheck(env) {
 
   if (staleMin < RUNNER_STALE_MIN) {
     if (alert) {
-      await sendDiscord(env, `✅ 집 러너 복구 — 감시 재개\n\n마지막 정상 실행: ${kstLabel(lastOkMs)}`);
+      await sendTelegram(env, `✅ 집 러너 복구 — 감시 재개\n\n마지막 정상 실행: ${kstLabel(lastOkMs)}`);
       await env.STATE.delete(RUNNER_ALERT_KEY);
     }
     return;
@@ -657,7 +699,7 @@ async function runnerCheck(env) {
   if (alert && Date.now() - alert.last_alert_ms < RUNNER_REPEAT_HOURS * 3_600_000) return;
 
   const lastOkLabel = found ? `${kstLabel(lastOkMs)} (${staleMin}분 전)` : `${kstLabel(lastOkMs)} 이전 (${staleMin}분 이상)`;
-  await sendDiscord(
+  await sendTelegram(
     env,
     `🖥️ 집 러너 응답 없음 — 감시 중단\n\n` +
       `마지막 정상 실행: ${lastOkLabel}\n\n` +
@@ -699,7 +741,7 @@ async function checkPATExpiration(env) {
   if (!res.ok) {
     if (res.status === 401) {
       // Token already invalid — alert immediately
-      await sendDiscord(
+      await sendTelegram(
         env,
         `🚨 CF Worker GITHUB_TOKEN 인증 실패 (401).\n\n` +
           `토큰이 만료/회수됐을 가능성. 즉시 갱신 필요:\n` +
@@ -724,7 +766,7 @@ async function checkPATExpiration(env) {
     return;
   }
   const dayLabel = Math.max(0, Math.ceil(daysLeft));
-  await sendDiscord(
+  await sendTelegram(
     env,
     `⚠️ CF Worker GITHUB_TOKEN 만료 임박\n\n` +
       `남은 일수: ${dayLabel}일 (${expiryDate.toISOString().slice(0, 16).replace("T", " ")} UTC)\n\n` +
@@ -801,7 +843,7 @@ async function weeklySummary(env) {
   }
   lines.push("", "이상 동작 없음 = 시스템 정상.");
 
-  await sendDiscord(env, lines.join("\n"));
+  await sendTelegram(env, lines.join("\n"));
   console.log(`[${new Date().toISOString()}] weekly summary sent (${runs.length} runs, ${watchCount} watches)`);
 }
 
