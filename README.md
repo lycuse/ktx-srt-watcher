@@ -14,9 +14,8 @@ PWA([Cloudflare Pages](https://pages.cloudflare.com))로 워치 추가/수정/�
 ## 무엇이 동작하나
 
 - **취소표 감시** — `[수원→부산] 2026-05-23 06:00–14:00 KTX` 같은 워치를 설정한 간격으로 돌리며 잔여석 발견 시 알림
-- **집/외출 전환** — 외출 중에는 긴급을 높음으로 낮춰 무음 스위치를 존중(수업 중 최대 음량 방지). 앱 토글 또는 iOS 단축어 위치 자동화. **직접 바꾼 값이 자동화보다 6시간 우선**
-- **결제 마감 알림** — 임시예약 후 T+3/6/9/12분, 그리고 마지막 5분은 매분. 마지막 구간은 긴급 우선순위
-- **알림 테스트** — 실제 좌석 발견 알림 경로를 그대로 발송. Discord/Pushover 개별 버튼(실패 원인이 서로 달라서). 조회도 예약도 하지 않음
+- **조용한 시간** — 지정한 시간에는 Discord 메시지를 무음 전송해 푸시 알림을 억제
+- **알림 테스트** — 실제 좌석 발견 알림 경로로 Discord 테스트 메시지를 발송. 조회도 예약도 하지 않음
 - **역 선택** — 최근 경로(한 번에 양쪽 채움)·최근 역·검색. 80개 드롭다운을 훑지 않아도 됨
 - **PWA 설정 화면** — 알림 / 감시 동작 / 시스템 설정
 - **통계 + 최근 실행 로그** — 실제 폴링만 집계(throttle로 건너뛴 실행은 제외), 일별 막대 그래프, 워크플로우 로그 모달
@@ -24,7 +23,7 @@ PWA([Cloudflare Pages](https://pages.cloudflare.com))로 워치 추가/수정/�
 
 ## 무엇이 동작하지 않나 (의도)
 
-- ❌ **결제** — 카드 정보 저장/사용 안 함. 임시예약까지만, 결제는 사용자가 앱에서
+- ❌ **자동 예약·대기예약·결제** — 이 fork는 좌석을 발견해도 예약 요청을 보내지 않습니다. 사용자가 코레일톡에서 직접 예매합니다.
 - ❌ **명절/오픈런 초고경쟁** — 최소 10분 간격으로는 매크로 봇 못 이김. 비성수기/평일 캔슬 대상
 - ❌ **타인 좌석** — 본인 코레일 계정으로만 동작
 
@@ -59,8 +58,7 @@ PWA([Cloudflare Pages](https://pages.cloudflare.com))로 워치 추가/수정/�
    워치 자체를 바꿔 둡니다 (`cloudflare-worker/src/index.js`의 `migrateLegacyConfig`)
 3. **기기 프로파일 고정** — 매 실행 다른 휴대폰으로 보이면 봇 농장처럼 보입니다.
    처음 한 번 만든 프로파일 id를 state(`korail_device_profile`)에 저장해 재사용
-4. **원치 않는 대기예약 자동 취소** — `pykorail`은 매진 열차에 대기가 열려 있으면
-   스스로 대기 신청을 합니다. 대기예약을 끈 워치에서 그렇게 잡히면 취소하고 매진으로 처리
+4. **자동예약 차단** — `DISABLE_AUTO_RESERVE=true` 설정은 임시예약과 대기예약 요청 경로를 모두 건너뜁니다. `pykorail`의 예약 API는 호출하지 않습니다.
 5. **폴링은 집에서** ([#50](https://github.com/yuangunn/ktx-srt-watcher/pull/50)) —
    폴링 잡만 `runs-on: [self-hosted, korail-home]`으로 집 PC에서 돕니다.
    CI·Worker 배포는 계속 GitHub 호스팅 러너. 설치법은
@@ -292,9 +290,9 @@ PWA `+ 워치 추가` 버튼:
 | 출발 임박 시 자주 확인 | 출발 2일 전~당일인 활성 워치가 있으면 간격을 랜덤 10~15분으로 줄임(최소 10분 유지). 이미 더 짧게 설정했으면 그대로. 기간은 `urgent_poll_days`로 조정 | ON |
 | 빈 결과도 알림 | cron이 잔여 0건 발견해도 Discord로 요약 메시지 발송 | OFF |
 | 잔여 있는 동안 계속 알림 | 이미 알린 좌석도 잔여가 있는 한 폴링마다 다시 알림. OFF면 좌석당 한 번 | OFF |
-| 대기예약 자동 등록 | 이 fork의 감시 워크플로에서는 대기예약을 차단 | 강제 OFF |
+| 대기예약 자동 등록 | 이 fork의 감시 워크플로에서는 예약 요청 자체를 차단 | 강제 OFF |
 | 조용한 시간 (KST) | 이 시간대 cron 알림은 음소거 (`disable_notification`). 수동/임시예약/마감 알림은 무관 | 비활성 |
-| 워치별 자동 예약 | 이 fork의 감시 워크플로에서는 자동예약을 차단하며 좌석 알림만 전송 | 강제 OFF |
+| 워치별 자동 예약 | 이 fork의 감시 워크플로에서는 예약 요청 자체를 차단하며 좌석 알림만 전송 | 강제 OFF |
 
 ### 폴링 간격과 트리거 주기
 
@@ -332,7 +330,6 @@ PWA `+ 워치 추가` 버튼:
 | "감시 중단" 알림 (모든 검색 거부) | 코레일+가 클라이언트를 거부하는 중. `api-probe` 워크플로(집 러너)로 원인 확인 후 vendored `pykorail`을 직접 고침. `-8204`(앱 버전)는 휠 없이 후보값을 시험하는 입력도 있음 — [docs/PYKORAIL_MAINTENANCE.md](docs/PYKORAIL_MAINTENANCE.md) |
 | 모든 실행이 Install deps에서 실패 `No matching distribution found` | PyPI에서 패키지가 사라진 경우(2026-11-02 `pykorail`). 검증된 휠을 `vendor/`에 넣고 `requirements.txt`에서 경로로 설치 — [vendor/README.md](vendor/README.md) |
 | Discord 알림이 안 옴 | 1) `DISCORD_WEBHOOK_URL` GitHub Secret 확인. 2) Cloudflare Worker에도 같은 새 웹훅을 Secret으로 등록했는지 확인. 3) PWA의 조용한 시간 설정 확인 |
-| 자동 예약 직후 "동일한 예약" 에러 | state 기록이 다음 run보다 늦게 반영된 case. 어댑터가 `WRR800029` / "동일한 예약" 메시지를 detect하면 silent dedupe — 정상 동작 |
 | `결제 마감 12:06`처럼 시간이 이상함 | 이전 버그. 지금은 코레일 응답의 실제 deadline + KST 변환을 사용. 신규 임시예약부터 정상 |
 | Run watcher 로그가 비어 보임 | poll 간격 throttle로 skip된 run (랜덤 모드는 state의 `next_poll_at` 전까지 skip). 모달 상단에 안내 배너 표시. 실제 조회 결과는 직전 실제 실행 클릭해서 확인 |
 | PAT 만료 임박 알림이 옴 | CF Worker의 daily PAT check 동작 중. 안내된 절차로 토큰 regenerate + `npx wrangler secret put GITHUB_TOKEN` 갱신 |
