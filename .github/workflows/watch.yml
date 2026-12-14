@@ -90,6 +90,7 @@ jobs:
           TZ: Asia/Seoul
           KORAIL_ID: ${{ secrets.KORAIL_ID }}
           KORAIL_PW: ${{ secrets.KORAIL_PW }}
+          DISABLE_AUTO_RESERVE: 'true'
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
