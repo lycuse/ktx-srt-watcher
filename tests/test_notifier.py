@@ -1,4 +1,4 @@
-"""Tests for worker.notifier — Telegram message formatting + sending."""
+"""Tests for worker.notifier — Discord message formatting + sending."""
 from __future__ import annotations
 
 import pytest
