@@ -10,7 +10,6 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from . import notifier
-from . import pushover
 from . import reminders
 from . import local_store
 from . import reservations
@@ -60,9 +59,6 @@ def main() -> int:
         # watch. Exiting non-zero here would paint every tick red.
         log.info("등록된 워치가 없습니다 — 앱에서 워치를 추가하세요")
         return 0
-    # Only the phone knows whether the user is home; the mode decides whether
-    # an urgent alert may override the mute switch.
-    pushover.set_mode("home")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     run_watches(
         cfg, s,
