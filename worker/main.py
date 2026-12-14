@@ -347,14 +347,19 @@ def _process_watch(
         hooks.notify(watch, new_trains)
     state_mod.add_notified_ids(state, watch.id, [t.raw_id for t in new_trains])
 
-    reservations.try_auto_reserve(
-        watch, provider, state, new_trains,
-        notify_reserve_success_fn=hooks.reserve_success,
-        notify_reserve_failure_fn=hooks.reserve_failure,
-        schedule_reminders_fn=hooks.schedule_reminders,
-        notify_auto_reserve_disabled_fn=hooks.auto_reserve_disabled,
-        allow_waiting=opts.allow_waiting,
-    )
+    # This deployment is alert-only: never place automatic holds or
+    # waiting-list reservations, even if an old KV watch setting enables them.
+    if os.environ.get("DISABLE_AUTO_RESERVE", "").lower() != "true":
+        reservations.try_auto_reserve(
+            watch, provider, state, new_trains,
+            notify_reserve_success_fn=hooks.reserve_success,
+            notify_reserve_failure_fn=hooks.reserve_failure,
+            schedule_reminders_fn=hooks.schedule_reminders,
+            notify_auto_reserve_disabled_fn=hooks.auto_reserve_disabled,
+            allow_waiting=opts.allow_waiting,
+        )
+    else:
+        log.info("자동예약 비활성 설정: 좌석 알림만 전송합니다")
     return len(new_trains)
 
 
