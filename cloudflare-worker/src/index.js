@@ -529,50 +529,6 @@ function formatReminder(rec, reminder, cancelUrl) {
   return lines.join("\n");
 }
 
-// Pushover is the channel that can actually wake the user: iOS only lets an
-// app bypass the mute switch and Do Not Disturb with Apple's Critical Alerts
-// entitlement, which Telegram does not have.  Silent no-op when unconfigured,
-// and never throws — Telegram has already delivered by the time we get here,
-// so a Pushover outage must not mark the reminder unsent and re-fire it.
-const PUSHOVER_RETRY_SEC = 60;
-const PUSHOVER_EXPIRE_SEC = 900;
-// Whoever the phone wakes may have no idea what Pushover is — a partner, a
-// parent — and without this the only way to stop the ringing is to find
-// someone who does. The button is English in the app, so quote it verbatim.
-const PUSHOVER_STOP_HINT =
-  "\n\n🔁 이 알림은 확인할 때까지 반복됩니다.\n" +
-  "멈추려면 Pushover 앱을 열고 [Acknowledge] 버튼을 누르세요.";
-
-async function sendPushover(env, { title, message, priority = 1, url, urlTitle }) {
-  if (!env.PUSHOVER_TOKEN || !env.PUSHOVER_USER) return;
-  const form = new URLSearchParams({
-    token: env.PUSHOVER_TOKEN,
-    user: env.PUSHOVER_USER,
-    title,
-    // Only the repeating priority needs the hint.
-    message: priority === 2 ? message + PUSHOVER_STOP_HINT : message,
-    priority: String(priority),
-  });
-  if (url) {
-    form.set("url", url);
-    if (urlTitle) form.set("url_title", urlTitle);
-  }
-  if (priority === 2) {
-    form.set("retry", String(PUSHOVER_RETRY_SEC));
-    form.set("expire", String(PUSHOVER_EXPIRE_SEC));
-  }
-  try {
-    const res = await fetch("https://api.pushover.net/1/messages.json", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form,
-    });
-    if (!res.ok) console.error(`pushover ${res.status}: ${await res.text()}`);
-  } catch (e) {
-    console.error(`pushover failed: ${e.message}`);
-  }
-}
-
 async function sendDiscord(env, body) {
   if (!env.DISCORD_WEBHOOK_URL) {
     throw new Error("missing DISCORD_WEBHOOK_URL secret");
@@ -584,10 +540,10 @@ async function sendDiscord(env, body) {
       chunks.push(remaining);
       break;
     }
-    let splitAt = remaining.lastIndexOf("\\n", 1900);
+    let splitAt = remaining.lastIndexOf("\n", 1900);
     if (splitAt < 500) splitAt = 1900;
     chunks.push(remaining.slice(0, splitAt));
-    remaining = remaining.slice(splitAt).replace(/^\\n+/, "");
+    remaining = remaining.slice(splitAt).replace(/^\n+/, "");
   }
   if (!chunks.length) chunks.push(" ");
   for (const content of chunks) {
