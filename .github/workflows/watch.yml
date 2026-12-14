@@ -2,14 +2,8 @@ name: ticket-watch
 
 on:
   schedule:
-    # CF Worker bridge (cloudflare-worker/) is the primary cron at the
-    # rate set in wrangler.toml. This schedule is just a low-frequency
-    # fallback so the watcher still ticks if CF Worker is broken
-    # (PAT expired, account suspended, etc.). Each GHA run bills at
-    # least 1 min regardless of duration, so we keep this sparse —
-    # 4 runs/day fits comfortably under the 2,000 min/month free tier
-    # alongside the CF-driven runs.
-    - cron: '0 */6 * * *'
+    # GitHub Actions scheduled trigger; polls run on the home runner.
+    - cron: '*/10 * * * *'
   workflow_dispatch:                   # PWA "지금 확인" / 수동 실행
     inputs:
       test_notify:
@@ -17,12 +11,9 @@ on:
         type: choice
         options: ['off', 'discord']
         default: 'off'
-  repository_dispatch:
-    types: [cron-tick]                 # CF Worker 정확한 cron
 
-# 이 워크플로는 더 이상 저장소에 쓰지 않습니다. config/state는 CF KV에 있고,
-# PWA에서 config를 저장해도 커밋이 없으므로 push 트리거도 없앴습니다 —
-# 변경은 다음 정규 폴링에서 반영됩니다.
+# Watch list: WATCH_CONFIG_JSON Secret. Dedup state: persistent local file on runner.
+# Cloudflare Worker/KV is not used by this workflow.
 permissions:
   contents: read
 
@@ -47,26 +38,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Cheap pre-install gate (stdlib only, no pip). Most ticks are throttled
-      # skips; deciding here lets us bypass the ~15s install + poll, so the
-      # concurrency queue never backs up.
-      - name: Poll gate
-        id: gate
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
-          REMINDER_TOKEN: ${{ secrets.REMINDER_TOKEN }}
-        # python3 is preinstalled on ubuntu-latest; the gate needs no pip deps
-        # (worker.remote is stdlib-only for exactly this reason).
-        run: python3 -m worker.gate >> "$GITHUB_OUTPUT"
-
       # System python + a local venv instead of actions/setup-python: on a
       # self-hosted ARM device (Raspberry Pi) setup-python has no prebuilt
       # interpreters to download, and the device's python3 (>=3.11 for
       # pykorail) is exactly what we want anyway. The venv persists in the
       # runner's work dir, so installs after the first are no-ops.
       - name: Install deps
-        if: steps.gate.outputs.poll == 'true' || (github.event_name == 'workflow_dispatch' && inputs.test_notify != 'off')
         run: |
           python3 -m venv .venv
           .venv/bin/pip install --quiet -r requirements.txt
@@ -79,13 +56,11 @@ jobs:
         env:
           TZ: Asia/Seoul
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
-          REMINDER_TOKEN: ${{ secrets.REMINDER_TOKEN }}
         run: .venv/bin/python -m worker.main --test-notify=${{ inputs.test_notify }}
 
       - name: Run watcher
         # A test run must not also poll: it exists to isolate the alert path.
-        if: steps.gate.outputs.poll == 'true' && (github.event_name != 'workflow_dispatch' || inputs.test_notify == 'off')
+        if: github.event_name != 'workflow_dispatch' || inputs.test_notify == 'off'
         env:
           TZ: Asia/Seoul
           KORAIL_ID: ${{ secrets.KORAIL_ID }}
@@ -93,6 +68,4 @@ jobs:
           DISABLE_AUTO_RESERVE: 'true'
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          CF_WORKER_URL: ${{ secrets.CF_WORKER_URL }}
-          REMINDER_TOKEN: ${{ secrets.REMINDER_TOKEN }}
         run: .venv/bin/python -m worker.main
