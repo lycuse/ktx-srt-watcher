@@ -9,7 +9,7 @@
 기기(주거용 IP)에서 돌립니다. cron·시크릿·워크플로 구조는 그대로이고,
 `runs-on`만 `[self-hosted, korail-home]`으로 바뀌었습니다.
 
-CI(pytest)·Cloudflare 배포는 계속 GitHub 호스팅 러너에서 돕니다.
+CI(pytest)는 GitHub 호스팅 러너에서 돕니다. 이 간소화 설정에서는 Cloudflare 배포가 필요하지 않습니다.
 
 ## 기기 선택
 
@@ -26,7 +26,7 @@ Pi OS bookworm은 3.11이라 그대로 됩니다. macOS는 아래 참고.
 
 ## 1) GitHub에서 러너 등록 시작
 
-1. https://github.com/yuangunn/ktx-srt-watcher/settings/actions/runners/new
+1. https://github.com/lycuse/ktx-srt-watcher/settings/actions/runners/new
    (저장소 → Settings → Actions → Runners → **New self-hosted runner**)
 2. 기기에 맞게 선택:
    - 라즈베리파이 → **Linux / ARM64**
@@ -55,7 +55,7 @@ sudo ./bin/installdependencies.sh
 이어서 Configure:
 
 ```sh
-./config.sh --url https://github.com/yuangunn/ktx-srt-watcher --token <페이지의 토큰>
+./config.sh --url https://github.com/lycuse/ktx-srt-watcher --token <페이지의 토큰>
 ```
 
 물어보는 것들 — **라벨만 중요합니다**:
@@ -120,7 +120,7 @@ echo "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> .e
 1. Settings → Actions → Runners에 러너가 초록 **Idle** — 등록 성공
 2. 몇 분 내 다음 크론 틱이 이 러너에서 돌고, Actions 탭의 `ticket-watch`가
    초록으로 완료
-3. 첫 정상 폴링에서 텔레그램 **"✅ 코레일 검색 복구"** — 이게 최종 성공 신호
+3. Actions에서 `ticket-watch`가 초록색으로 완료되고, Discord 테스트 메시지가 도착하는지 확인
 4. (선택) `api-probe` 워크플로를 runner=`korail-home`, run_probe=true로
    수동 실행하면 로그인+수서→부산 검색을 즉석 검증
 
@@ -155,10 +155,7 @@ echo "PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" >> .e
 틱은 취소됩니다. 기기가 다시 켜지면 다음 틱부터 자연히 재개됩니다.
 며칠 꺼두면 그동안 감시가 멈출 뿐, 고장나는 것은 없습니다.
 
-**알림:** CF 워커가 매시 정각에 확인해서, `watch.yml`이 30분 넘게 한 번도
-성공하지 못했으면 텔레그램 **"🖥️ 집 러너 응답 없음"** 을 보냅니다 (복구
-전까지 6시간마다 반복). 돌아오면 **"✅ 집 러너 복구"**. 조용한 시간대·폴링
-간격으로 건너뛴 틱도 러너에서 초록으로 끝나므로 오탐이 없습니다.
+**알림:** 이 GitHub-only 구성에서는 Cloudflare 기반 러너 상태 알림을 사용하지 않습니다. 러너가 꺼져 있으면 GitHub Actions 실행이 대기 상태가 되므로 Actions 탭에서 확인하세요.
 
 ---
 
@@ -270,5 +267,4 @@ PC 선택 → PIN. 윈도우 화면이 뜨면 PowerShell을 열어 위 점검 �
 - **한국 클라우드 IP**: 여전히 데이터센터 대역이라 같은 차단에 걸릴
   가능성이 크고, 월 비용이 듭니다.
 - **상용 주거용 프록시**: 약관·법적 회색지대라 권하지 않습니다.
-- **CF Worker에서 직접 폴링**: CF도 데이터센터이고, pykorail의 TLS 위장
-  (curl-cffi 네이티브 코드)은 Workers 런타임에서 돌지 않습니다.
+- **Cloudflare에서 직접 폴링하지 않음**: 코레일은 데이터센터 IP를 차단하므로 집 인터넷을 사용하는 러너가 필요합니다.

@@ -4,7 +4,6 @@ import os
 
 import requests
 
-from . import pushover
 from .models import Reservation, Train, Watch
 from .reminders import PostSession as _PostSession
 from .reminders import reminder_cancel_url
@@ -39,25 +38,34 @@ def format_message(watch: Watch, trains: list[Train]) -> str:
     return "\n".join(lines)
 
 
-def send_telegram(
-    bot_token: str,
-    chat_id: str,
+def send_discord(
     text: str,
     *,
     session: _PostSession | None = None,
     silent: bool = False,
 ) -> None:
-    """Post a message to Telegram.  When `silent`, sets disable_notification
-    so the message arrives without a sound on the user's device — used
-    during quiet hours for non-urgent alerts.  Reservation success/failure
-    and payment-deadline reminders ignore this and always ring."""
-    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
-    payload: dict = {"chat_id": chat_id, "text": text, "disable_web_page_preview": True}
-    if silent:
-        payload["disable_notification"] = True
+    """Send a message to the configured Discord incoming webhook."""
+    webhook_url = _require_env("DISCORD_WEBHOOK_URL")
+    chunks: list[str] = []
+    remaining = text
+    while remaining:
+        if len(remaining) <= 1900:
+            chunks.append(remaining)
+            break
+        split_at = remaining.rfind("\n", 0, 1900)
+        if split_at < 500:
+            split_at = 1900
+        chunks.append(remaining[:split_at])
+        remaining = remaining[split_at:].lstrip("\n")
+    if not chunks:
+        chunks = [" "]
     sess = session if session is not None else requests
-    resp = sess.post(url, json=payload, timeout=10)
-    resp.raise_for_status()
+    for chunk in chunks:
+        payload = {"content": chunk, "allowed_mentions": {"parse": []}}
+        if silent:
+            payload["flags"] = 4096  # Discord SUPPRESS_NOTIFICATIONS
+        resp = sess.post(webhook_url, json=payload, timeout=10)
+        resp.raise_for_status()
 
 
 def notify(
@@ -69,17 +77,8 @@ def notify(
 ) -> None:
     if not trains:
         return
-    bot_token = _require_env("TELEGRAM_BOT_TOKEN")
-    chat_id = _require_env("TELEGRAM_CHAT_ID")
     text = format_message(watch, trains)
-    send_telegram(bot_token, chat_id, text, session=session, silent=silent)
-    # A cancelled seat at 3am is exactly the alert that gets slept through, so
-    # this one is emergency priority: it repeats until acknowledged.
-    pushover.send(
-        f"🚄 {watch.from_}→{watch.to} {watch.date}",
-        text,
-        priority=pushover.PRIORITY_EMERGENCY,
-    )
+    send_discord(text, session=session, silent=silent)
 
 
 def format_summary(watches: list[Watch]) -> str:
@@ -98,10 +97,8 @@ def notify_summary(
     session: _PostSession | None = None,
     silent: bool = False,
 ) -> None:
-    bot_token = _require_env("TELEGRAM_BOT_TOKEN")
-    chat_id = _require_env("TELEGRAM_CHAT_ID")
     text = format_summary(watches)
-    send_telegram(bot_token, chat_id, text, session=session, silent=silent)
+    send_discord(text, session=session, silent=silent)
 
 
 def format_reservation_success(watch: Watch, train: Train, reservation: Reservation) -> str:
@@ -150,29 +147,16 @@ def notify_reservation_success(
     watch: Watch, train: Train, reservation: Reservation,
     *, session: _PostSession | None = None,
 ) -> None:
-    bot_token = _require_env("TELEGRAM_BOT_TOKEN")
-    chat_id = _require_env("TELEGRAM_CHAT_ID")
     text = format_reservation_success(watch, train, reservation)
-    send_telegram(bot_token, chat_id, text, session=session)
-    # The hold lapses in ~20 minutes unless the user pays, so this must land.
-    pushover.send(
-        "✅ 임시예약 성공 — 결제 필요", text,
-        priority=pushover.PRIORITY_EMERGENCY,
-        url=reminder_cancel_url(reservation.reservation_id),
-    )
+    send_discord(text, session=session)
 
 
 def notify_reservation_failure(
     watch: Watch, train: Train, error_msg: str,
     *, session: _PostSession | None = None,
 ) -> None:
-    bot_token = _require_env("TELEGRAM_BOT_TOKEN")
-    chat_id = _require_env("TELEGRAM_CHAT_ID")
     text = format_reservation_failure(watch, train, error_msg)
-    send_telegram(bot_token, chat_id, text, session=session)
-    # Not time-critical — high priority so it still bypasses quiet hours, but
-    # no repeat-until-acknowledged.
-    pushover.send("❌ 임시예약 실패", text, priority=pushover.PRIORITY_HIGH)
+    send_discord(text, session=session)
 
 
 def format_auto_reserve_disabled(watch: Watch) -> str:
@@ -189,10 +173,8 @@ def format_auto_reserve_disabled(watch: Watch) -> str:
 def notify_auto_reserve_disabled(
     watch: Watch, *, session: _PostSession | None = None,
 ) -> None:
-    bot_token = _require_env("TELEGRAM_BOT_TOKEN")
-    chat_id = _require_env("TELEGRAM_CHAT_ID")
     text = format_auto_reserve_disabled(watch)
-    send_telegram(bot_token, chat_id, text, session=session)
+    send_discord(text, session=session)
 
 
 def format_auto_reserve_rearmed(watch: Watch) -> str:
@@ -209,10 +191,8 @@ def format_auto_reserve_rearmed(watch: Watch) -> str:
 def notify_auto_reserve_rearmed(
     watch: Watch, *, session: _PostSession | None = None,
 ) -> None:
-    bot_token = _require_env("TELEGRAM_BOT_TOKEN")
-    chat_id = _require_env("TELEGRAM_CHAT_ID")
     text = format_auto_reserve_rearmed(watch)
-    send_telegram(bot_token, chat_id, text, session=session)
+    send_discord(text, session=session)
 
 
 PROVIDER_LABEL = {"korail": "코레일"}
@@ -237,26 +217,9 @@ def notify_login_failed(
     provider: str, error_msg: str, *, push: bool = False,
     session: _PostSession | None = None,
 ) -> None:
-    """Telegram always; Pushover only when the user opted in.
-
-    Pushover is off by default here even though it is on for seats. Pushover
-    priority 1 bypasses its own quiet hours, so a login that broke at 3am woke
-    the user for something they cannot act on until morning — the password is
-    not going to change itself, and the watcher will re-alert every 24h until
-    it is fixed. Waking someone for a non-actionable alert is how they learn to
-    swipe the whole channel away, which is exactly the channel that has to work
-    when a seat appears.
-    """
+    """Send login failure notifications to Discord."""
     text = format_login_failed(provider, error_msg)
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if bot_token and chat_id:
-        send_telegram(bot_token, chat_id, text, session=session)
-    if push:
-        # High, never emergency: even opted in, a broken password does not get
-        # a repeat-until-acknowledged alarm.
-        pushover.send(f"🚨 {PROVIDER_LABEL.get(provider, provider)} 로그인 실패",
-                      text, priority=pushover.PRIORITY_HIGH)
+    send_discord(text, session=session)
 
 
 def format_search_failed(provider: str, error_msg: str) -> str:
@@ -278,20 +241,9 @@ def notify_search_failed(
     provider: str, error_msg: str, *, push: bool = False,
     session: _PostSession | None = None,
 ) -> None:
-    """Same policy as the login alert: Telegram always, Pushover opt-in.
-
-    Nothing about a rejected search API can be fixed at 3am, and the watcher
-    re-alerts daily until it recovers — the exact reasoning that keeps the
-    login alert off the wake-the-user channel by default.
-    """
+    """Send provider search failure notifications to Discord."""
     text = format_search_failed(provider, error_msg)
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if bot_token and chat_id:
-        send_telegram(bot_token, chat_id, text, session=session)
-    if push:
-        pushover.send(f"🚨 {PROVIDER_LABEL.get(provider, provider)} 검색 실패",
-                      text, priority=pushover.PRIORITY_HIGH)
+    send_discord(text, session=session)
 
 
 def format_search_recovered(provider: str) -> str:
@@ -303,12 +255,7 @@ def notify_search_recovered(
     provider: str, *, push: bool = False, session: _PostSession | None = None,
 ) -> None:
     text = format_search_recovered(provider)
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if bot_token and chat_id:
-        send_telegram(bot_token, chat_id, text, session=session)
-    if push:
-        pushover.send("✅ 검색 복구", text, priority=pushover.PRIORITY_HIGH)
+    send_discord(text, session=session)
 
 
 def format_login_recovered(provider: str) -> str:
@@ -319,15 +266,9 @@ def format_login_recovered(provider: str) -> str:
 def notify_login_recovered(
     provider: str, *, push: bool = False, session: _PostSession | None = None,
 ) -> None:
-    """Same opt-in as the failure alert. Good news least of all deserves to
-    bypass quiet hours."""
+    """Send provider login recovery notifications to Discord."""
     text = format_login_recovered(provider)
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID")
-    if bot_token and chat_id:
-        send_telegram(bot_token, chat_id, text, session=session)
-    if push:
-        pushover.send("✅ 로그인 복구", text, priority=pushover.PRIORITY_HIGH)
+    send_discord(text, session=session)
 
 
 def _fmt_deadline(iso: str | None) -> str:

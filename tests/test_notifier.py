@@ -1,4 +1,4 @@
-"""Tests for worker.notifier — Telegram message formatting + sending."""
+"""Tests for worker.notifier — Discord message formatting + sending."""
 from __future__ import annotations
 
 import pytest
@@ -128,50 +128,47 @@ class TestFormatMessage:
         assert "서울→부산" in msg
 
 
-class TestSendTelegram:
-    def test_posts_to_telegram_api(self):
+class TestSendDiscord:
+    def test_posts_to_discord_webhook(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
-        notifier.send_telegram("BOTTOK", "12345", "hello", session=session)
+        notifier.send_discord("hello", session=session)
         assert len(session.calls) == 1
         call = session.calls[0]
-        assert call["url"] == "https://api.telegram.org/botBOTTOK/sendMessage"
-        assert call["json"]["chat_id"] == "12345"
-        assert call["json"]["text"] == "hello"
+        assert call["url"] == "https://discord.example/webhook"
+        assert call["json"]["content"] == "hello"
+        assert call["json"]["allowed_mentions"] == {"parse": []}
 
-    def test_raises_on_http_error(self):
+    def test_raises_on_http_error(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession(FakeResponse(status=400))
         with pytest.raises(RuntimeError):
-            notifier.send_telegram("BOTTOK", "12345", "hello", session=session)
+            notifier.send_discord("hello", session=session)
 
-    def test_uses_timeout(self):
-        session = FakeSession()
-        notifier.send_telegram("BOTTOK", "12345", "hello", session=session)
-        assert session.calls[0]["timeout"] >= 5
-
+    def test_requires_webhook_secret(self, monkeypatch):
+        monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+        with pytest.raises(RuntimeError):
+            notifier.send_discord("hello", session=FakeSession())
 
 class TestNotify:
-    def test_reads_env_vars_and_sends(self, monkeypatch):
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "TOKEN1")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "CHAT1")
+    def test_reads_env_and_sends_discord(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
         notifier.notify(_watch(), [_train()], session=session)
         assert len(session.calls) == 1
-        assert session.calls[0]["url"].endswith("/botTOKEN1/sendMessage")
-        assert session.calls[0]["json"]["chat_id"] == "CHAT1"
+        assert session.calls[0]["url"] == "https://discord.example/webhook"
+        assert "서울→부산" in session.calls[0]["json"]["content"]
 
-    def test_raises_when_token_missing(self, monkeypatch):
-        monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "CHAT1")
-        with pytest.raises((KeyError, RuntimeError)):
+    def test_raises_when_webhook_missing(self, monkeypatch):
+        monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+        with pytest.raises(RuntimeError):
             notifier.notify(_watch(), [_train()], session=FakeSession())
 
     def test_does_not_send_when_train_list_empty(self, monkeypatch):
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "TOKEN1")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "CHAT1")
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
         notifier.notify(_watch(), [], session=session)
         assert session.calls == []
-
 
 class TestFormatSummary:
     def test_empty_watch_list_returns_inactive_message(self):
@@ -193,21 +190,18 @@ class TestFormatSummary:
 
 
 class TestNotifySummary:
-    def test_sends_telegram(self, monkeypatch):
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "C")
+    def test_sends_discord(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
         notifier.notify_summary([_watch()], session=session)
         assert len(session.calls) == 1
-        assert "확인 완료" in session.calls[0]["json"]["text"]
+        assert "확인 완료" in session.calls[0]["json"]["content"]
 
     def test_sends_even_when_watches_empty(self, monkeypatch):
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "C")
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
         notifier.notify_summary([], session=session)
         assert len(session.calls) == 1
-
 
 def _reservation():
     from worker.models import Reservation
@@ -243,22 +237,19 @@ class TestFormatReservation:
 
 
 class TestNotifyReservation:
-    def test_success_sends_telegram(self, monkeypatch):
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "C")
+    def test_success_sends_discord(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
         notifier.notify_reservation_success(_watch(), _train(), _reservation(), session=session)
         assert len(session.calls) == 1
-        assert "ABC123" in session.calls[0]["json"]["text"]
+        assert "ABC123" in session.calls[0]["json"]["content"]
 
-    def test_failure_sends_telegram(self, monkeypatch):
-        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T")
-        monkeypatch.setenv("TELEGRAM_CHAT_ID", "C")
+    def test_failure_sends_discord(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
         notifier.notify_reservation_failure(_watch(), _train(), "로그인 실패", session=session)
         assert len(session.calls) == 1
-        assert "로그인 실패" in session.calls[0]["json"]["text"]
-
+        assert "로그인 실패" in session.calls[0]["json"]["content"]
 
 class TestFmtDeadline:
     def test_utc_iso_converts_to_kst_display(self):
@@ -325,17 +316,18 @@ class TestQuietHourKst:
         assert notifier.is_quiet_hour_kst("2026-04-30T17:00:00Z", "23:00", "25:99") is False
 
 
-class TestSendTelegramSilent:
-    def test_silent_adds_disable_notification(self, monkeypatch):
+class TestSendDiscordSilent:
+    def test_silent_suppresses_notifications(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
-        notifier.send_telegram("T", "C", "hi", session=session, silent=True)
-        assert session.calls[0]["json"]["disable_notification"] is True
+        notifier.send_discord("hi", session=session, silent=True)
+        assert session.calls[0]["json"]["flags"] == 4096
 
-    def test_default_does_not_add_disable_notification(self, monkeypatch):
+    def test_default_does_not_suppress_notifications(self, monkeypatch):
+        monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.example/webhook")
         session = FakeSession()
-        notifier.send_telegram("T", "C", "hi", session=session)
-        assert "disable_notification" not in session.calls[0]["json"]
-
+        notifier.send_discord("hi", session=session)
+        assert "flags" not in session.calls[0]["json"]
 
 class TestStandbyReservationFormat:
     def test_standby_uses_different_headline(self):

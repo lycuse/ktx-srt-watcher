@@ -10,9 +10,8 @@ from typing import Any, Callable
 from pydantic import ValidationError
 
 from . import notifier
-from . import pushover
 from . import reminders
-from . import remote
+from . import local_store
 from . import reservations
 from . import state as state_mod
 from .adapters.base import Provider
@@ -50,8 +49,8 @@ def main() -> int:
     )
     try:
         cfg = load_config()
-        s = remote.fetch_state()
-    except remote.RemoteError as e:
+        s = local_store.fetch_state()
+    except local_store.LocalStoreError as e:
         # We cannot tell whether there is anything to poll — fail loudly.
         log.error("설정을 불러오지 못했습니다: %s", e)
         return 1
@@ -60,9 +59,6 @@ def main() -> int:
         # watch. Exiting non-zero here would paint every tick red.
         log.info("등록된 워치가 없습니다 — 앱에서 워치를 추가하세요")
         return 0
-    # Only the phone knows whether the user is home; the mode decides whether
-    # an urgent alert may override the mute switch.
-    pushover.set_mode(remote.fetch_mode())
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     run_watches(
         cfg, s,
@@ -100,8 +96,8 @@ def _save_state(cfg: dict[str, Any], s: dict[str, Any], now_iso: str) -> None:
         s, [w.get("id") for w in cfg.get("watches", []) if w.get("id")]
     )
     try:
-        remote.push_state(s)
-    except remote.RemoteError as e:
+        local_store.push_state(s)
+    except local_store.LocalStoreError as e:
         # The poll already happened and any alerts already went out; losing the
         # write costs dedup history (a seat may be re-notified next run), so
         # log it rather than fail a run that did its job.
@@ -153,7 +149,7 @@ def _run_options(settings: dict[str, Any], event_name: str | None, now_iso: str)
         allow_waiting=bool(settings.get("allow_waiting_list", False)),
         renotify=bool(settings.get("renotify_while_available", False)),
         # Default off: a broken login is not actionable until morning, so it
-        # goes to Telegram only unless the user asks for it loud.
+        # Discord alerts are sent without relying on a separate push provider.
         login_push=bool(settings.get("login_alert_pushover", False)),
         # Quiet hours suppress the notification *sound*, not the message.
         # Manual triggers (지금 확인) bypass quiet hours — user explicitly
@@ -347,61 +343,36 @@ def _process_watch(
         hooks.notify(watch, new_trains)
     state_mod.add_notified_ids(state, watch.id, [t.raw_id for t in new_trains])
 
-    reservations.try_auto_reserve(
-        watch, provider, state, new_trains,
-        notify_reserve_success_fn=hooks.reserve_success,
-        notify_reserve_failure_fn=hooks.reserve_failure,
-        schedule_reminders_fn=hooks.schedule_reminders,
-        notify_auto_reserve_disabled_fn=hooks.auto_reserve_disabled,
-        allow_waiting=opts.allow_waiting,
-    )
+    # This deployment is alert-only: never place automatic holds or
+    # waiting-list reservations, even if an old KV watch setting enables them.
+    if os.environ.get("DISABLE_AUTO_RESERVE", "").lower() != "true":
+        reservations.try_auto_reserve(
+            watch, provider, state, new_trains,
+            notify_reserve_success_fn=hooks.reserve_success,
+            notify_reserve_failure_fn=hooks.reserve_failure,
+            schedule_reminders_fn=hooks.schedule_reminders,
+            notify_auto_reserve_disabled_fn=hooks.auto_reserve_disabled,
+            allow_waiting=opts.allow_waiting,
+        )
+    else:
+        log.info("자동예약 비활성 설정: 좌석 알림만 전송합니다")
     return len(new_trains)
 
 
 def load_config() -> dict[str, Any]:
-    """Watch list, from CF KV. See worker/remote.py for why it is not in git."""
-    return remote.fetch_config()
+    """Load the private watch list from the GitHub Actions secret."""
+    return local_store.fetch_config()
 
 
-def send_test_notification(channel: str = "all") -> int:
-    """Fire the real alert path with a synthetic find.
-
-    The seat-found path is the one that matters and the hardest to exercise:
-    it only runs when a cancellation actually appears, which is precisely when
-    you cannot afford to discover it is broken.  This builds the same message
-    through the same formatter, so the phone shows exactly what a genuine find
-    will — and, for pushover, sounds like it too.
-
-    channel: "telegram" | "pushover" | "all".  Testing them separately matters
-    because they fail for entirely different reasons (bot token vs. Critical
-    Alerts permission), and a combined test hides which one broke.
-
-    Nothing is searched and nothing is reserved.
-    """
-    pushover.set_mode(remote.fetch_mode())
+def send_test_notification(channel: str = "discord") -> int:
+    """Send a synthetic seat-found alert to Discord without searching/reserving."""
+    if channel not in ("discord", "all"):
+        log.error("지원하지 않는 테스트 알림 경로: %s", channel)
+        return 2
     watch, train = _synthetic_find()
-    body = "🧪 테스트 알림 (실제 좌석 아님)\n\n" + notifier.format_message(watch, [train])
-
-    if channel in ("telegram", "all"):
-        notifier.send_telegram(
-            os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], body,
-        )
-        log.info("텔레그램 테스트 알림 발송 완료")
-
-    if channel in ("pushover", "all"):
-        if not pushover.enabled():
-            log.error(
-                "PUSHOVER_TOKEN / PUSHOVER_USER 가 설정되지 않아 발송하지 않았습니다"
-            )
-            return 1
-        pushover.send(
-            "🧪 테스트 — 좌석 발견 알림",
-            body,
-            priority=pushover.PRIORITY_EMERGENCY,
-            expire_sec=pushover.TEST_EXPIRE_SEC,
-        )
-        log.info("pushover 테스트 알림 발송 완료 (mode=%s)", pushover._mode)
-
+    body = "🧪 테스트 알림 (실제 좌석 아님)\\n\\n" + notifier.format_message(watch, [train])
+    notifier.send_discord(body)
+    log.info("Discord 테스트 알림 발송 완료")
     return 0
 
 
