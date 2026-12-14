@@ -217,16 +217,7 @@ def notify_login_failed(
     provider: str, error_msg: str, *, push: bool = False,
     session: _PostSession | None = None,
 ) -> None:
-    """Telegram always; Pushover only when the user opted in.
-
-    Pushover is off by default here even though it is on for seats. Pushover
-    priority 1 bypasses its own quiet hours, so a login that broke at 3am woke
-    the user for something they cannot act on until morning — the password is
-    not going to change itself, and the watcher will re-alert every 24h until
-    it is fixed. Waking someone for a non-actionable alert is how they learn to
-    swipe the whole channel away, which is exactly the channel that has to work
-    when a seat appears.
-    """
+    """Send login failure notifications to Discord."""
     text = format_login_failed(provider, error_msg)
     send_discord(text, session=session)
 
@@ -250,12 +241,7 @@ def notify_search_failed(
     provider: str, error_msg: str, *, push: bool = False,
     session: _PostSession | None = None,
 ) -> None:
-    """Same policy as the login alert: Telegram always, Pushover opt-in.
-
-    Nothing about a rejected search API can be fixed at 3am, and the watcher
-    re-alerts daily until it recovers — the exact reasoning that keeps the
-    login alert off the wake-the-user channel by default.
-    """
+    """Send provider search failure notifications to Discord."""
     text = format_search_failed(provider, error_msg)
     send_discord(text, session=session)
 
@@ -280,8 +266,7 @@ def format_login_recovered(provider: str) -> str:
 def notify_login_recovered(
     provider: str, *, push: bool = False, session: _PostSession | None = None,
 ) -> None:
-    """Same opt-in as the failure alert. Good news least of all deserves to
-    bypass quiet hours."""
+    """Send provider login recovery notifications to Discord."""
     text = format_login_recovered(provider)
     send_discord(text, session=session)
 
