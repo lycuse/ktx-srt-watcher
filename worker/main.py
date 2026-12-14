@@ -149,7 +149,7 @@ def _run_options(settings: dict[str, Any], event_name: str | None, now_iso: str)
         allow_waiting=bool(settings.get("allow_waiting_list", False)),
         renotify=bool(settings.get("renotify_while_available", False)),
         # Default off: a broken login is not actionable until morning, so it
-        # goes to Telegram only unless the user asks for it loud.
+        # Discord alerts are sent without relying on a separate push provider.
         login_push=bool(settings.get("login_alert_pushover", False)),
         # Quiet hours suppress the notification *sound*, not the message.
         # Manual triggers (지금 확인) bypass quiet hours — user explicitly
