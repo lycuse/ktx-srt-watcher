@@ -26,7 +26,7 @@ Pi OS bookworm은 3.11이라 그대로 됩니다. macOS는 아래 참고.
 
 ## 1) GitHub에서 러너 등록 시작
 
-1. https://github.com/yuangunn/ktx-srt-watcher/settings/actions/runners/new
+1. https://github.com/lycuse/ktx-srt-watcher/settings/actions/runners/new
    (저장소 → Settings → Actions → Runners → **New self-hosted runner**)
 2. 기기에 맞게 선택:
    - 라즈베리파이 → **Linux / ARM64**
@@ -55,7 +55,7 @@ sudo ./bin/installdependencies.sh
 이어서 Configure:
 
 ```sh
-./config.sh --url https://github.com/yuangunn/ktx-srt-watcher --token <페이지의 토큰>
+./config.sh --url https://github.com/lycuse/ktx-srt-watcher --token <페이지의 토큰>
 ```
 
 물어보는 것들 — **라벨만 중요합니다**:
@@ -267,5 +267,4 @@ PC 선택 → PIN. 윈도우 화면이 뜨면 PowerShell을 열어 위 점검 �
 - **한국 클라우드 IP**: 여전히 데이터센터 대역이라 같은 차단에 걸릴
   가능성이 크고, 월 비용이 듭니다.
 - **상용 주거용 프록시**: 약관·법적 회색지대라 권하지 않습니다.
-- **CF Worker에서 직접 폴링**: CF도 데이터센터이고, pykorail의 TLS 위장
-  (curl-cffi 네이티브 코드)은 Workers 런타임에서 돌지 않습니다.
+- **Cloudflare에서 직접 폴링하지 않음**: 코레일은 데이터센터 IP를 차단하므로 집 인터넷을 사용하는 러너가 필요합니다.
