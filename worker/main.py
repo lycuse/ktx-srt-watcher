@@ -12,7 +12,7 @@ from pydantic import ValidationError
 from . import notifier
 from . import pushover
 from . import reminders
-from . import remote
+from . import local_store
 from . import reservations
 from . import state as state_mod
 from .adapters.base import Provider
@@ -50,8 +50,8 @@ def main() -> int:
     )
     try:
         cfg = load_config()
-        s = remote.fetch_state()
-    except remote.RemoteError as e:
+        s = local_store.fetch_state()
+    except local_store.LocalStoreError as e:
         # We cannot tell whether there is anything to poll — fail loudly.
         log.error("설정을 불러오지 못했습니다: %s", e)
         return 1
@@ -62,7 +62,7 @@ def main() -> int:
         return 0
     # Only the phone knows whether the user is home; the mode decides whether
     # an urgent alert may override the mute switch.
-    pushover.set_mode(remote.fetch_mode())
+    pushover.set_mode("home")
     now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     run_watches(
         cfg, s,
@@ -100,8 +100,8 @@ def _save_state(cfg: dict[str, Any], s: dict[str, Any], now_iso: str) -> None:
         s, [w.get("id") for w in cfg.get("watches", []) if w.get("id")]
     )
     try:
-        remote.push_state(s)
-    except remote.RemoteError as e:
+        local_store.push_state(s)
+    except local_store.LocalStoreError as e:
         # The poll already happened and any alerts already went out; losing the
         # write costs dedup history (a seat may be re-notified next run), so
         # log it rather than fail a run that did its job.
@@ -364,8 +364,8 @@ def _process_watch(
 
 
 def load_config() -> dict[str, Any]:
-    """Watch list, from CF KV. See worker/remote.py for why it is not in git."""
-    return remote.fetch_config()
+    """Load the private watch list from the GitHub Actions secret."""
+    return local_store.fetch_config()
 
 
 def send_test_notification(channel: str = "discord") -> int:
