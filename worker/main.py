@@ -363,45 +363,15 @@ def load_config() -> dict[str, Any]:
     return remote.fetch_config()
 
 
-def send_test_notification(channel: str = "all") -> int:
-    """Fire the real alert path with a synthetic find.
-
-    The seat-found path is the one that matters and the hardest to exercise:
-    it only runs when a cancellation actually appears, which is precisely when
-    you cannot afford to discover it is broken.  This builds the same message
-    through the same formatter, so the phone shows exactly what a genuine find
-    will — and, for pushover, sounds like it too.
-
-    channel: "telegram" | "pushover" | "all".  Testing them separately matters
-    because they fail for entirely different reasons (bot token vs. Critical
-    Alerts permission), and a combined test hides which one broke.
-
-    Nothing is searched and nothing is reserved.
-    """
-    pushover.set_mode(remote.fetch_mode())
+def send_test_notification(channel: str = "discord") -> int:
+    """Send a synthetic seat-found alert to Discord without searching/reserving."""
+    if channel not in ("discord", "all"):
+        log.error("지원하지 않는 테스트 알림 경로: %s", channel)
+        return 2
     watch, train = _synthetic_find()
-    body = "🧪 테스트 알림 (실제 좌석 아님)\n\n" + notifier.format_message(watch, [train])
-
-    if channel in ("telegram", "all"):
-        notifier.send_telegram(
-            os.environ["TELEGRAM_BOT_TOKEN"], os.environ["TELEGRAM_CHAT_ID"], body,
-        )
-        log.info("텔레그램 테스트 알림 발송 완료")
-
-    if channel in ("pushover", "all"):
-        if not pushover.enabled():
-            log.error(
-                "PUSHOVER_TOKEN / PUSHOVER_USER 가 설정되지 않아 발송하지 않았습니다"
-            )
-            return 1
-        pushover.send(
-            "🧪 테스트 — 좌석 발견 알림",
-            body,
-            priority=pushover.PRIORITY_EMERGENCY,
-            expire_sec=pushover.TEST_EXPIRE_SEC,
-        )
-        log.info("pushover 테스트 알림 발송 완료 (mode=%s)", pushover._mode)
-
+    body = "🧪 테스트 알림 (실제 좌석 아님)\\n\\n" + notifier.format_message(watch, [train])
+    notifier.send_discord(body)
+    log.info("Discord 테스트 알림 발송 완료")
     return 0
 
 
